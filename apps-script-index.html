@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  :root{--bg:#0f1720;--card:#18232f;--line:#26364a;--tx:#e8eef5;--mut:#8ea2b8;--acc:#f2b705;--ok:#3fb37f;--bad:#e5534b}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+  header{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  header h1{font-size:18px;margin:0;flex:1}
+  header .who{font-size:12px;color:var(--mut);text-align:right}
+  main{padding:16px;max-width:900px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+  .tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;cursor:pointer;min-height:96px}
+  .tile b{display:block;font-size:15px;margin:6px 0 4px}
+  .tile small{color:var(--mut);font-size:12px}
+  .tile.soon{opacity:.55;cursor:default}
+  .ic{font-size:22px}
+  .back{background:none;border:0;color:var(--acc);font-size:14px;padding:0;margin-bottom:12px;cursor:pointer}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--mut);font-weight:500;font-size:12px}
+  input,select{background:#0b121a;border:1px solid var(--line);color:var(--tx);padding:9px;border-radius:8px;font-size:14px;width:100%}
+  .row{display:grid;grid-template-columns:1fr 1.4fr .8fr auto;gap:8px;margin:12px 0}
+  button.p{background:var(--acc);color:#111;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+  button.s{background:none;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
+  .on{color:var(--ok)} .off{color:var(--bad)}
+  .msg{padding:10px;border-radius:8px;margin:10px 0;font-size:13px}
+  .msg.err{background:#3a1d1d;color:#ffb4ae}
+  .center{text-align:center;padding:60px 20px;color:var(--mut)}
+  .card2{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:0 0 12px}
+  .card2 label{display:block;font-size:12px;color:var(--mut);margin:8px 0 0}
+  .card2 label input,.card2 label select,.card2 textarea{margin-top:4px}
+  textarea{background:#0b121a;border:1px solid var(--line);color:var(--tx);padding:9px;border-radius:8px;font-size:14px;width:100%;font-family:inherit}
+  .g2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+  .rh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .ri{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .seg{display:flex;gap:4px;flex-shrink:0}
+  .seg button{background:none;border:1px solid var(--line);color:var(--mut);border-radius:8px;padding:6px 8px;font-size:12px;cursor:pointer}
+  .seg button.on{color:#111;background:#cfd8e3}.seg button.on.ok{background:var(--ok)}.seg button.on.bad{background:var(--bad);color:#fff}
+  .chk{display:flex!important;gap:8px;align-items:flex-start;color:var(--tx)!important;font-size:14px!important}
+  .chk input{width:auto;margin-top:3px}
+  @media(max-width:600px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>🧭 Manager Intel</h1><div class="who" id="who"></div></header>
+<main id="app"></main>
+<script>
+const ME = <?!= me ?>;
+const HOME = <?!= home ?>;
+const PAGE = <?!= page ?>;
+const $ = s => document.querySelector(s);
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function run(fn, ...args){
+  return new Promise((ok,no)=>google.script.run.withSuccessHandler(ok).withFailureHandler(e=>no(e.message||e))[fn](...args));
+}
+
+function denied(){
+  const why = {
+    signin:'Sign in with your Google account to continue.',
+    notlisted:'Your account ('+esc(ME.email)+') isn\'t on the manager list. Ask an admin to add you.',
+    noaccess:'Your account ('+esc(ME.email)+') can\'t open TreeHouse Master yet. Ask an admin to share it with you.'
+  }[ME.reason] || 'No access.';
+  $('#app').innerHTML = '<div class="center">🔒<br><br>'+why+'</div>';
+}
+
+const TILES = [
+  {id:'inspect', ic:'📋', t:'Inspections', s:'10%, yard checks, ride-alongs'},
+  {id:'driver', ic:'👤', t:'Driver snapshot', s:'Roster, schedule, PTO, issues', soon:true},
+  {id:'unit', ic:'🚛', t:'Truck / trailer', s:'Status, issues, shop, PM', soon:true},
+  {id:'today', ic:'📅', t:'Today board', s:'Who\'s out, home, BH, shop', soon:true},
+  {id:'mgrs', ic:'🛡️', t:'Managers', s:'Add, remove, set roles', admin:true}
+];
+
+function home(){
+  history.replaceState(null,'','#');
+  $('#app').innerHTML = '<div class="grid">'+TILES.filter(t=>!t.admin||ME.admin).map(t=>
+    '<div class="tile'+(t.soon?' soon':'')+'" data-id="'+t.id+'"><span class="ic">'+t.ic+'</span><b>'+t.t+'</b><small>'+(t.soon?'Coming soon':t.s)+'</small></div>').join('')+'</div>';
+  document.querySelectorAll('.tile:not(.soon)').forEach(el=>el.onclick=()=>open_(el.dataset.id));
+}
+function open_(id){
+  if(id==='mgrs') managers();
+  if(id==='inspect') window.top.location.href = HOME + '?page=inspect';
+}
+
+
+// ---------- Ride-along ----------
+let RD = null, RIDEF = null;
+async function ride(){
+  $('#app').innerHTML = '<button class="back" onclick="home()">← Home</button><h2 style="margin:0 0 8px">Ride-along</h2><div id="rbody">Loading…</div>';
+  try{ RD = RD || await run('apiRideInit'); }catch(e){ $('#rbody').innerHTML = '<div class="msg err">'+esc(e)+'</div>'; return; }
+  const today = new Date(); const iso = today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
+  RIDEF = { results:{} };
+  $('#rbody').innerHTML =
+   '<div class="card2"><div class="g2">'+
+     '<label>Driver<select id="ralpha"><option value="">Pick driver…</option>'+RD.drivers.map(d=>'<option value="'+esc(d.alpha)+'">'+esc(d.alpha+' · '+d.name)+'</option>').join('')+'</select></label>'+
+     '<label>Ride date<input id="rdate" type="date" value="'+iso+'"></label>'+
+     '<label>Truck<input id="rtruck" inputmode="numeric"></label>'+
+     '<label>Trailer<input id="rtrailer" inputmode="numeric"></label></div>'+
+     '<label>Load / route<input id="rload" placeholder="Shipment # or lane"></label></div>'+
+   '<div class="card2"><div class="rh"><b>Checklist</b><button class="s" onclick="allPass()">All pass</button></div>'+
+     RD.items.map((it,i)=>'<div class="ri"><span>'+esc(it)+'</span><div class="seg" data-i="'+i+'">'+RD.results.map(r=>'<button data-r="'+r+'">'+r+'</button>').join('')+'</div></div>').join('')+'</div>'+
+   '<div class="card2"><label>Coaching given <span id="rcreq" style="color:var(--bad);display:none">(required for Needs work)</span><textarea id="rcoach" rows="3"></textarea></label>'+
+     '<label>Other notes<textarea id="rnotes" rows="2"></textarea></label></div>'+
+   '<div class="card2"><b>Driver sign-off</b><div style="color:var(--mut);font-size:13px;margin:4px 0 8px">Hand the phone to the driver.</div>'+
+     '<label class="chk"><input type="checkbox" id="rack"> <span id="racktxt">I rode with '+esc(ME.name)+' and reviewed this ride-along.</span></label>'+
+     '<label>Driver types their name<input id="rackname" autocomplete="off"></label></div>'+
+   '<div id="rmsg"></div><button class="p" style="width:100%;padding:14px" id="rsave" onclick="saveRide()">Save ride-along</button>';
+  $('#ralpha').onchange = () => { const d = RD.drivers.find(x=>x.alpha===$('#ralpha').value); if(d && d.truck && !$('#rtruck').value) $('#rtruck').value = d.truck; };
+  document.querySelectorAll('.seg').forEach(sg => sg.onclick = e => { const b = e.target.closest('button'); if(!b) return;
+    RIDEF.results[RD.items[sg.dataset.i]] = b.dataset.r; drawSeg(); });
+}
+function drawSeg(){
+  document.querySelectorAll('.seg').forEach(sg => { const v = RIDEF.results[RD.items[sg.dataset.i]];
+    sg.querySelectorAll('button').forEach(b => b.className = b.dataset.r===v ? ('on '+(v==='Pass'?'ok':v==='Needs work'?'bad':'')) : ''); });
+  $('#rcreq').style.display = Object.values(RIDEF.results).includes('Needs work') ? 'inline' : 'none';
+}
+function allPass(){ RD.items.forEach(i => { if(!RIDEF.results[i]) RIDEF.results[i] = 'Pass'; }); drawSeg(); }
+async function saveRide(){
+  $('#rmsg').innerHTML = '';
+  const b = $('#rsave'); b.disabled = true; b.textContent = 'Saving…';
+  try{
+    const r = await run('apiSaveRide', { alpha:$('#ralpha').value, date:$('#rdate').value, truck:$('#rtruck').value, trailer:$('#rtrailer').value,
+      load:$('#rload').value, results:RIDEF.results, coaching:$('#rcoach').value, notes:$('#rnotes').value, ack:$('#rack').checked, ackName:$('#rackname').value });
+    $('#app').innerHTML = '<div class="center">✅<br><br>Ride-along saved'+(r.needs?' · '+r.needs+' needs work':' · all pass')+'.<br><br><button class="p" onclick="ride()">Another</button> <button class="s" onclick="home()">Home</button></div>';
+  }catch(e){ b.disabled = false; b.textContent = 'Save ride-along'; $('#rmsg').innerHTML = '<div class="msg err">'+esc(e)+'</div>'; }
+}
+
+let MGRS=[];
+async function managers(){
+  $('#app').innerHTML = '<button class="back" onclick="home()">← Home</button><h2 style="margin:0 0 4px">Managers</h2><div style="color:var(--mut);font-size:13px">Only people listed here and turned on can open Manager Intel.</div>'+
+   '<div class="row"><input id="mn" placeholder="Name"><input id="me" placeholder="Google email"><select id="mr"><option>Manager</option><option>Admin</option></select><button class="p" onclick="saveMgr()">Add</button></div>'+
+   '<div id="mmsg"></div><div id="mlist">Loading…</div>';
+  try{ MGRS = await run('apiManagers'); drawMgrs(); }catch(e){ err(e); }
+}
+function drawMgrs(){
+  $('#mlist').innerHTML = '<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr>'+MGRS.map(m=>
+    '<tr><td>'+esc(m.name)+'</td><td>'+esc(m.email)+'</td><td>'+
+    '<select onchange="setRole(\''+esc(m.email)+'\',this.value)"><option'+(m.role==='Manager'?' selected':'')+'>Manager</option><option'+(m.role==='Admin'?' selected':'')+'>Admin</option></select></td>'+
+    '<td><span class="pill '+(m.active?'on':'off')+'">'+(m.active?'Active':'Off')+'</span></td>'+
+    '<td><button class="s" onclick="toggle(\''+esc(m.email)+'\','+!m.active+')">'+(m.active?'Turn off':'Turn on')+'</button></td></tr>').join('')+'</table>';
+}
+function err(e){ $('#mmsg').innerHTML='<div class="msg err">'+esc(e)+'</div>'; }
+async function saveMgr(){
+  $('#mmsg').innerHTML='';
+  try{ MGRS = await run('apiSaveManager',{name:$('#mn').value,email:$('#me').value,role:$('#mr').value}); $('#mn').value=$('#me').value=''; drawMgrs(); }catch(e){ err(e); }
+}
+async function setRole(email,role){
+  const m = MGRS.find(x=>x.email===email);
+  try{ MGRS = await run('apiSaveManager',{name:m.name,email,role}); drawMgrs(); }catch(e){ err(e); drawMgrs(); }
+}
+async function toggle(email,on){
+  try{ MGRS = await run('apiSetActive',email,on); drawMgrs(); }catch(e){ err(e); }
+}
+
+if(!ME.ok) denied(); else { $('#who').innerHTML = esc(ME.name)+'<br>'+esc(ME.role); if(PAGE==='ride') ride(); else home(); }
+</script>
+</body>
+</html>
