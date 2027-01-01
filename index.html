@@ -1,41 +1,125 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14171c">
 <title>Manager Intel</title>
-<meta name="theme-color" content="#0f1720">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Manager Intel">
 <style>
-  body{margin:0;background:#0f1720;color:#e8eef5;font:16px -apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}
-  .box{max-width:420px;width:100%;padding:24px;box-sizing:border-box}
-  input{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:1px solid #26364a;background:#0b121a;color:#e8eef5;font-size:16px;margin:10px 0}
-  button{width:100%;padding:14px;border-radius:10px;border:0;background:#f2b705;color:#111;font-size:16px;font-weight:700;cursor:pointer}
-  small{color:#8ea2b8;line-height:1.5;display:block;margin-top:12px}
+  html,body{margin:0;background:#14171c;color:#e6e6e6;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .gate{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;box-sizing:border-box}
+  .gate h1{margin:0;font-size:26px}.gate h1 span{color:#f2b51d}
+  .gate p{margin:0;color:#9aa3ad;max-width:340px;line-height:1.5}
+  .err{color:#ff8a80}
+  .spin{width:28px;height:28px;border:3px solid #333;border-top-color:#f2b51d;border-radius:50%;animation:s 0.9s linear infinite}
+  @keyframes s{to{transform:rotate(360deg)}}
+  a{color:#f2b51d}
 </style>
 </head>
 <body>
-<div class="box" id="box">🧭 Opening Manager Intel…</div>
+<div class="gate" id="gate">
+  <h1>🧭 <span>Manager</span> Intel</h1>
+  <div class="spin" id="spin"></div>
+  <p id="msg">Loading…</p>
+  <div id="gbtn"></div>
+</div>
 <script>
-  // Manager Intel runs in Google Apps Script. In a browser signed into several Google accounts,
-  // ?authuser=<email> tells Google which one to use.
-  const APP = 'https://script.google.com/macros/s/AKfycbzabyJpbmy9EbpjIIeDGokFLt6Eh8U9Caa0I1S8-UYHVCcxdc2IpBGx5ZbNKR_Xq0IB/exec';
-  const pick = new URLSearchParams(location.search).has('pick');
-  let saved = ''; try { saved = localStorage.getItem('mi_email') || ''; } catch (e) {}
-  function open_(email){ location.replace(APP + (email ? '?authuser=' + encodeURIComponent(email) : '')); }
-  function go(){ const e = document.getElementById('em').value.trim().toLowerCase(); if (!/@/.test(e)) return;
-    try { localStorage.setItem('mi_email', e); } catch (x) {} open_(e); }
-  if (saved && !pick) open_(saved);
-  else {
-    document.getElementById('box').innerHTML = '<h2>🧭 Manager Intel</h2>' +
-      '<div>Which Google account do you use for Manager Intel?</div>' +
-      '<input id="em" type="email" placeholder="you@gmail.com" value="' + saved.replace(/"/g,'') + '" autocomplete="email">' +
-      '<button onclick="go()">Open</button>' +
-      '<small>This browser remembers it. To switch accounts later, add <b>?pick</b> to the end of this page\'s address.</small>';
-    document.getElementById('em').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-    document.getElementById('em').focus();
+// ---- config ----
+window.MI_API = 'https://script.google.com/macros/s/AKfycbwxIRmKHB2Im3AkXfUjR94FDo_Q_XfXgG-CT0tvG8oryqCk6tOziHEB43s1wuNG0WAm/exec';
+window.MI_CLIENT_ID = '782909841407-3henn5sfb8ims08ojbmpalgcetgnfrb4.apps.googleusercontent.com';
+const KEY = 'mi_session';
+
+function store(k, v){ try{ if(v === undefined) return localStorage.getItem(k); if(v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); }catch(e){ return null; } }
+function gateMsg(t, isErr, spinning){
+  const m = document.getElementById('msg'), s = document.getElementById('spin');
+  if(m){ m.innerHTML = t; m.className = isErr ? 'err' : ''; }
+  if(s) s.style.display = spinning ? '' : 'none';
+}
+
+// One POST to the Apps Script API. text/plain keeps it a "simple" request (no CORS preflight).
+window.miApi = async function(fn, args, extra){
+  const body = Object.assign({ fn: fn, args: args || [], session: store(KEY) }, extra || {});
+  const r = await fetch(MI_API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(body), credentials:'omit' });
+  const j = await r.json();
+  if(!j.ok){
+    if(j.error === 'SESSION'){ store(KEY, null); location.reload(); }
+    throw new Error(j.error || 'Something went wrong');
   }
+  return j.data;
+};
+
+// Stand-in for google.script.run so the existing screens work unchanged.
+function runner(ok, no){
+  return new Proxy({}, { get: function(_, k){
+    if(k === 'withSuccessHandler') return f => runner(f, no);
+    if(k === 'withFailureHandler') return f => runner(ok, f);
+    if(k === 'withUserObject') return () => runner(ok, no);
+    return function(){ const args = Array.prototype.slice.call(arguments);
+      miApi(k, args).then(d => ok && ok(d), e => no && no(e)); };
+  }});
+}
+function installShim(){
+  window.google = window.google || {};
+  google.script = {
+    run: runner(null, null),
+    host: { close(){}, setHeight(){}, setWidth(){} },
+    history: { push(){}, replace(){}, setChangeHandler(){} },
+    url: { getLocation(cb){ const p = {}; new URLSearchParams(location.search).forEach((v,k)=>p[k]=v); cb({ parameter:p, parameters:{}, hash: location.hash.slice(1) }); } }
+  };
+}
+
+window.miSignOut = async function(){
+  try{ await miApi('logout'); }catch(e){}
+  store(KEY, null);
+  try{ google.accounts.id.disableAutoSelect(); }catch(e){}
+  location.href = location.pathname;
+};
+
+async function openApp(){
+  gateMsg('Loading…', false, true);
+  installShim();
+  const page = new URLSearchParams(location.search).get('page') || '';
+  let html;
+  try{ html = await miApi('page', [page]); }
+  catch(e){ gateMsg(String(e.message || e), true, false); return; }
+  // The app's HTML has no viewport/title of its own (Apps Script used to add them), so put them in.
+  const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+               '<meta name="theme-color" content="#14171c"><title>Manager Intel' + (page === 'inspect' ? ' – Inspections' : '') + '</title>' +
+               '<style>html,body{margin:0}</style>';
+  html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + head) : head + html;
+  document.open(); document.write(html); document.close();
+}
+
+async function onCredential(resp){
+  gateMsg('Signing in…', false, true);
+  document.getElementById('gbtn').innerHTML = '';
+  try{
+    const d = await miApi('login', [], { idToken: resp.credential });
+    if(!d.session){
+      const why = { notlisted: 'Your account (' + (d.me && d.me.email) + ') isn\'t on the manager list. Ask an admin to add you.' }[d.me && d.me.reason] || 'No access.';
+      gateMsg('🔒 ' + why + '<br><br><a href="#" onclick="miSignOut();return false">Use a different account</a>', true, false);
+      return;
+    }
+    store(KEY, d.session);
+    openApp();
+  }catch(e){ gateMsg(String(e.message || e), true, false); showButton(); }
+}
+
+function showButton(){
+  gateMsg('Sign in with your Google account.', false, false);
+  google.accounts.id.initialize({ client_id: MI_CLIENT_ID, callback: onCredential, auto_select: true, ux_mode: 'popup' });
+  google.accounts.id.renderButton(document.getElementById('gbtn'), { theme:'filled_black', size:'large', shape:'pill', text:'signin_with' });
+  google.accounts.id.prompt();
+}
+
+if(store(KEY)) openApp();
+else {
+  const s = document.createElement('script');
+  s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+  s.onload = showButton;
+  s.onerror = () => gateMsg('Couldn\'t load Google sign-in. Check your connection and refresh.', true, false);
+  document.head.appendChild(s);
+}
 </script>
 </body>
 </html>
